@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Личный бюджет" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="BudgetServer" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <module name="personal-budget" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

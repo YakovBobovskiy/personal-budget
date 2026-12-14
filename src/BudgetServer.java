@@ -35,11 +35,13 @@ public final class BudgetServer {
     private static final Base64.Encoder TOKEN_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Map<String, String> STATIC_FILES = Map.of(
         "/", "index.html", "/index.html", "index.html",
-        "/app.js", "app.js", "/account.js", "account.js", "/style.css", "style.css"
+        "/app.js", "app.js", "/account.js", "account.js", "/style.css", "style.css",
+        "/replica.js", "replica.js", "/sw.js", "sw.js"
     );
     private static final Map<String, String> TYPES = Map.of(
         "index.html", "text/html", "app.js", "text/javascript",
-        "account.js", "text/javascript", "style.css", "text/css"
+        "account.js", "text/javascript", "style.css", "text/css",
+        "replica.js", "text/javascript", "sw.js", "text/javascript"
     );
 
     private final Path workspace;
@@ -121,20 +123,21 @@ public final class BudgetServer {
             case "POST /api/register" -> authenticate(exchange, true);
             case "POST /api/login" -> authenticate(exchange, false);
             case "POST /api/logout" -> {
+                if (exchange.getRequestHeaders().getFirst("X-Budget-Account") != null) requireSession(exchange);
                 sessions.remove(sessionToken(exchange));
                 setSessionCookie(exchange, "", 0);
                 send(exchange, 200, "text/plain", "");
             }
             case "GET /api/session" -> {
-                String accountId = requireSession(exchange).accountId();
-                sendProfile(exchange, load(accountId));
+                Session session = requireSession(exchange);
+                sendProfile(exchange, session, load(session.accountId()));
             }
             case "PUT /api/profile" -> {
-                String accountId = requireSession(exchange).accountId();
-                var account = load(accountId);
+                Session session = requireSession(exchange);
+                var account = load(session.accountId());
                 account.setProperty("name", validName(form(exchange).get("name")));
-                save(accountId, account);
-                sendProfile(exchange, account);
+                save(session.accountId(), account);
+                sendProfile(exchange, session, account);
             }
             case "PUT /api/email" -> changeEmail(exchange);
             case "PUT /api/password" -> changePassword(exchange);
@@ -169,8 +172,7 @@ public final class BudgetServer {
                 throw new RequestError(401, "Неверная почта или пароль.");
             }
         }
-        startSession(exchange, account.id());
-        sendProfile(exchange, account.details());
+        sendProfile(exchange, startSession(exchange, account.id()), account.details());
     }
 
     private Account findAccount(String email) throws IOException {
@@ -197,8 +199,7 @@ public final class BudgetServer {
         if (findAccount(email) != null) throw new RequestError(422, "Этот адрес занят другим аккаунтом.");
         account.setProperty("email", email);
         save(id, account);
-        renewSession(exchange, id);
-        sendProfile(exchange, account);
+        sendProfile(exchange, renewSession(exchange, id), account);
     }
 
     private void changePassword(HttpExchange exchange) throws IOException, GeneralSecurityException, RequestError {
@@ -224,9 +225,9 @@ public final class BudgetServer {
         }
     }
 
-    private void renewSession(HttpExchange exchange, String accountId) {
+    private Session renewSession(HttpExchange exchange, String accountId) {
         sessions.values().removeIf(session -> session.accountId().equals(accountId));
-        startSession(exchange, accountId);
+        return startSession(exchange, accountId);
     }
 
     private void budget(HttpExchange exchange, boolean write) throws IOException, RequestError {
@@ -264,21 +265,25 @@ public final class BudgetServer {
 
     private Session requireSession(HttpExchange exchange) throws RequestError {
         Session session = sessions.get(sessionToken(exchange));
-        if (session == null || !Instant.now().isBefore(session.expiresAt())) {
+        String expectedAccount = exchange.getRequestHeaders().getFirst("X-Budget-Account");
+        if (session == null || !Instant.now().isBefore(session.expiresAt())
+                || (expectedAccount != null && !expectedAccount.equals(session.accountId()))) {
             throw new RequestError(401, "Войдите в аккаунт.");
         }
         return session;
     }
 
-    private void startSession(HttpExchange exchange, String accountId) {
+    private Session startSession(HttpExchange exchange, String accountId) {
         sessions.remove(sessionToken(exchange));
         Instant now = Instant.now();
         sessions.values().removeIf(session -> !now.isBefore(session.expiresAt()));
         byte[] random = new byte[32];
         RANDOM.nextBytes(random);
         String token = TOKEN_ENCODER.encodeToString(random);
-        sessions.put(token, new Session(accountId, now.plus(SESSION_LIFETIME)));
+        var session = new Session(accountId, now.plus(SESSION_LIFETIME));
+        sessions.put(token, session);
         setSessionCookie(exchange, token, SESSION_LIFETIME.toSeconds());
+        return session;
     }
 
     private static String sessionToken(HttpExchange exchange) {
@@ -382,9 +387,10 @@ public final class BudgetServer {
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
-    private static void sendProfile(HttpExchange exchange, Properties account) throws IOException {
+    private static void sendProfile(HttpExchange exchange, Session session, Properties account) throws IOException {
         String summary = "name=" + java.net.URLEncoder.encode(account.getProperty("name"), StandardCharsets.UTF_8)
-            + "&email=" + java.net.URLEncoder.encode(account.getProperty("email"), StandardCharsets.UTF_8);
+            + "&email=" + java.net.URLEncoder.encode(account.getProperty("email"), StandardCharsets.UTF_8)
+            + "&id=" + session.accountId() + "&offlineUntil=" + session.expiresAt().toEpochMilli();
         send(exchange, 200, "application/x-www-form-urlencoded", summary);
     }
 

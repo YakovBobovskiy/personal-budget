@@ -93,26 +93,29 @@ function announce(message) {
 async function commit(message, before, afterSave, mode, values) {
   let persisted = true;
   if (serverMode) {
+    const id = accountProfile.id;
+    const generation = accountGeneration;
+    const profileChange = ['profile', 'email', 'password'].includes(mode);
     saving = saveButton.disabled = true;
     try {
       if (mode === 'profile') await updateAccountName(data.profile.name);
       else if (mode === 'email') await updateAccountEmail(values);
       else if (mode === 'password') await updateAccountPassword(values);
-      else await storeAccountBudget();
+      else {
+        const {saved, conflicts} = await saveAccountBudget(budgetValues(before), budgetValues(data));
+        if (generation !== accountGeneration) return;
+        showReplica(saved);
+        if (conflicts) message += ' При совпавших правках сохранена версия из этой вкладки.';
+      }
     } catch (error) {
-      data = before;
+      if (generation !== accountGeneration) return;
+      const replica = readReplica(id);
+      if (replica) showReplica(replica);
+      else data = before;
       if (error.status === 401) {
         lockAccount('Войдите снова, чтобы продолжить.');
-      } else if (error.status === 409) {
-        try {
-          await loadAccountBudget();
-          dialog.close();
-          render();
-          announce('Бюджет обновлён из другой вкладки. Откройте запись снова.');
-        } catch (reloadError) {
-          if (reloadError.status === 401) lockAccount('Войдите снова, чтобы продолжить.');
-          else formError.textContent = reloadError.message;
-        }
+      } else if (profileChange && error.offline) {
+        formError.textContent = 'Для изменения данных аккаунта подключитесь к серверу.';
       } else {
         formError.textContent = error.message;
       }
@@ -120,12 +123,14 @@ async function commit(message, before, afterSave, mode, values) {
     } finally {
       saving = saveButton.disabled = false;
     }
+    if (generation !== accountGeneration) return;
+    if (!profileChange) syncAccount();
   } else {
     try { localStorage.setItem(key, JSON.stringify(data)); } catch { persisted = false; }
   }
   afterSave?.();
   dialog.close();
-  render();
+  budgetChanges.dispatchEvent(new Event('budget'));
   announce(persisted ? message : 'Изменение сохранено до закрытия страницы.');
 }
 
@@ -330,6 +335,7 @@ function profileView() {
 }
 
 function render() {
+  if (!data || layout.hidden) return;
   const current = monthData(month);
   const [title, primary] = screens[page];
   document.querySelector('#page-title').textContent = title;
@@ -357,7 +363,14 @@ function render() {
     analytics: () => analytics(current),
     profile: profileView
   };
+  const search = document.activeElement?.id === 'operation-search' ? document.activeElement : null;
+  const selection = search && [search.selectionStart, search.selectionEnd];
   content.innerHTML = views[page]();
+  if (selection && page === 'operations') {
+    const input = document.querySelector('#operation-search');
+    input.focus({preventScroll: true});
+    if (selection[0] !== null) input.setSelectionRange(...selection);
+  }
 }
 
 function route() {
@@ -451,7 +464,7 @@ function stepMonth(difference) {
   const next = offsetMonth(month, difference);
   if (!isMonth(next)) return;
   selectMonth(next);
-  render();
+  budgetChanges.dispatchEvent(new Event('budget'));
 }
 previousMonthButton.addEventListener('click', () => stepMonth(-1));
 nextMonthButton.addEventListener('click', () => stepMonth(1));
@@ -559,7 +572,7 @@ form.addEventListener('submit', async event => {
     const selected = String(Number(values.year)) + '-' + values.month;
     if (isMonth(selected)) {
       selectMonth(selected);
-      render();
+      budgetChanges.dispatchEvent(new Event('budget'));
       dialog.close();
     }
     return;
@@ -627,8 +640,10 @@ form.addEventListener('submit', async event => {
     data.goals = data.goals.filter(item => item.id !== id);
     message = 'Цель удалена.';
   } else if (mode === 'delete-limit') {
-    delete data.limits[month][id];
-    if (!Object.keys(data.limits[month]).length) delete data.limits[month];
+    if (data.limits[month]) {
+      delete data.limits[month][id];
+      if (!Object.keys(data.limits[month]).length) delete data.limits[month];
+    }
     message = 'Лимит удалён.';
   }
   if (message) await commit(message, before, afterSave, mode, values);
@@ -735,7 +750,7 @@ function revealPage() {
   if (layout.hidden) return;
   if (mobileOpen) dismissMobile(false);
   if (dialog.open) dialog.close();
-  render();
+  budgetChanges.dispatchEvent(new Event('budget'));
   content.classList.remove('entering');
   void content.offsetWidth;
   content.classList.add('entering');
@@ -768,7 +783,8 @@ narrow.addEventListener('change', () => {
 updateNavigation();
 
 route();
+budgetChanges.addEventListener('budget', render);
 if (!serverMode) {
   layout.hidden = false;
-  render();
+  budgetChanges.dispatchEvent(new Event('budget'));
 }

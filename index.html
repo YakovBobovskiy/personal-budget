@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Личный бюджет</title>
 <link rel="stylesheet" href="style.css">
+<script src="replica.js" defer></script>
 <script src="app.js" defer></script>
 <script src="account.js" defer></script>
 </head>
@@ -101,6 +102,10 @@
       </div>
       <button id="new" type="button" class="primary" data-action="primary"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg><span>Новая операция</span></button>
     </div>
+  </div>
+  <div id="sync-notice" class="sync-notice" hidden>
+    <span id="sync-message" role="status"></span>
+    <button id="sync-retry" type="button">Синхронизировать</button>
   </div>
   <div id="content"></div>
   <p id="status" role="status"></p>
